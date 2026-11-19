@@ -913,6 +913,8 @@ def load_bundle(root, *, validation_only=False):
     folder=root/"updates"/"sss-ui"
     request_raw=read_local(folder/"publish-request.json",4096)
     request=parse_json(request_raw,4096)
+    if request.get("purpose")==RENEWAL0508_PURPOSE:
+        return _load0508_bundle(root,request_raw)
     if request.get("purpose")==PURPOSE_050:
         return _load050_bundle(root,request_raw)
     if request.get("purpose")==RENEWAL049_PURPOSE:
@@ -990,6 +992,8 @@ def _publish048(github,request,catalog,members,commit):
         restore_old_if_safe(github,stable,old);raise
 
 def publish(github,request,catalog,members,commit):
+    if request.get("purpose")==RENEWAL0508_PURPOSE:
+        return _publish0508_renewal(github,request,catalog,members,commit)
     if request.get("purpose")==PURPOSE_050:
         return _publish050(github,request,catalog,members,commit)
     if request.get("purpose")==RENEWAL049_PURPOSE:
@@ -1511,6 +1515,113 @@ def _publish050(github,request,catalog,members,commit):
     except PublishError:
         restore_old_if_safe(github,stable,old);raise
 
+
+RENEWAL0508_PURPOSE = "SSS050.MetadataRenewal8.PublicationRequest.v1"
+RENEWAL0508_GUARD = "SSS0508_NEW_INTENT_AND_PEER_BOUND"
+RENEWAL0508_BASELINE_NAME = "baseline-0507.json"
+RENEWAL0508_RECEIPT_NAME = "issued-0508.json"
+RENEWAL0508_PEER_NAME = "source-peer-0508.json"
+RENEWAL0508_PEER_SHA256 = "84f2a0ffc3d9c7345eee65aea3f81f3e184e5202f198652162749c684f147550"
+RENEWAL0508_FIELDS = {"schema", "product", "purpose", "publicationGuard", "version", "sequence", "packageBytes", "packageSha256", "envelopeSha256", "issuedReceiptSha256", "sourcePeerSha256", "expectedStableEnvelopeSha256"}
+
+def validate0508_renewal_inputs(request_raw, package, envelope, baseline, initial, readme, issued, peer):
+    import base64
+    request=parse_json(request_raw,4096)
+    exact(request,RENEWAL0508_FIELDS)
+    if (type(request["schema"]) is not int or request["schema"]!=1 or request["product"]!="SolarSystemShield" or
+        request["purpose"]!=RENEWAL0508_PURPOSE or request["publicationGuard"]!=RENEWAL0508_GUARD or
+        request["version"]!=VERSION_050 or type(request["sequence"]) is not int or request["sequence"]!=8 or
+        type(request["packageBytes"]) is not int or request["packageBytes"]!=PUBLIC050_PINS[PACKAGE_NAME_050][0] or
+        request["packageSha256"]!=PUBLIC050_PINS[PACKAGE_NAME_050][1] or
+        request["expectedStableEnvelopeSha256"]!=PUBLIC050_PINS[ENVELOPE_NAME][1] or
+        request["sourcePeerSha256"]!=RENEWAL0508_PEER_SHA256):fail("0508-request-domain")
+    if (type(peer) is not bytes or len(peer)!=5167 or sha(peer)!=RENEWAL0508_PEER_SHA256 or
+        type(issued) is not bytes or sha(issued)!=request["issuedReceiptSha256"] or
+        type(envelope) is not bytes or sha(envelope)!=request["envelopeSha256"] or
+        len(envelope)>MAX_ENVELOPE or type(baseline) is not bytes or
+        (len(baseline),sha(baseline))!=PUBLIC050_PINS[ENVELOPE_NAME]):fail("0508-evidence-byte-pins")
+    for name,data in ((PACKAGE_NAME_050,package),(INITIAL_NAME_050,initial),(README_NAME_050,readme)):
+        if type(data) is not bytes or (len(data),sha(data))!=PUBLIC050_PINS[name]:fail("0508-historical-asset-pin")
+    old=verify_envelope(baseline,current=False)
+    new=verify_envelope(envelope)
+    if old["version"]!=VERSION_050 or old["sequence"]!=7 or new["version"]!=VERSION_050 or new["sequence"]!=8:
+        fail("0508-catalog-tuple")
+    if any(new[name]!=old[name] for name in codec.FIELDS-{"sequence","publishedUtcTicks","expiresUtcTicks"}):
+        fail("0508-nonmetadata-change")
+    verify_zip(package,old);verify_zip(package,new);require_advance(new,old)
+    verify_exact_delivery_zip(initial,*PUBLIC050_PINS[INITIAL_NAME_050],INITIAL050_FILES,"0508-initial-historical")
+    with zipfile.ZipFile(io.BytesIO(initial)) as archive:
+        with archive.open("initial-input/"+ENVELOPE_NAME) as stream:embedded=stream.read(MAX_ENVELOPE+1)
+    if embedded!=baseline:fail("0508-historical-initial-binding")
+    record=parse_json(issued,4096)
+    if (record.get("schema")!=1 or record.get("purpose")!="SolarSystemShield.CurrentUserUiUpdate.v1" or
+        record.get("keyId")!="24c5cc5e36e928eae4677eba1d6b256ccca90409652c3e43bf69d73581aed1b1" or
+        record.get("version")!=VERSION_050 or record.get("sequence")!=8 or
+        record.get("packageSha256")!=PUBLIC050_PINS[PACKAGE_NAME_050][1] or record.get("envelopeSha256")!=sha(envelope)):
+        fail("0508-issued-receipt-domain")
+    env=parse_json(envelope,MAX_ENVELOPE)
+    try: payload=base64.b64decode(env["payloadBase64"],validate=True)
+    except Exception: fail("0508-envelope-payload-base64")
+    if record.get("payloadSha256")!=sha(payload):fail("0508-issued-payload-binding")
+    members={PACKAGE_NAME_050:package,INITIAL_NAME_050:initial,README_NAME_050:readme,
+        ENVELOPE_NAME:envelope,RENEWAL0508_BASELINE_NAME:baseline,RENEWAL0508_RECEIPT_NAME:issued,RENEWAL0508_PEER_NAME:peer}
+    verify_envelope(envelope)
+    return request,new,members
+
+def _load0508_bundle(root,request_raw):
+    folder=root/"updates"/"sss-ui"; payload=folder/"payload050"; renewal=folder/"renewal050-seq8"
+    for directory in (root,root/"updates",folder,payload,renewal):
+        if directory.is_symlink() or not directory.is_dir():fail("0508-checkout-directory-type")
+    local_names={name:(PAYLOAD_README_NAME_050 if name==README_NAME_050 else name) for name in PUBLIC050_PINS}
+    if {p.name for p in payload.iterdir()}!=set(local_names.values()):fail("0508-original-payload-closure")
+    if {p.name for p in renewal.iterdir()}!={ENVELOPE_NAME,RENEWAL0508_BASELINE_NAME,RENEWAL0508_RECEIPT_NAME,RENEWAL0508_PEER_NAME}:
+        fail("0508-renewal-closure")
+    baseline=read_local(renewal/RENEWAL0508_BASELINE_NAME,MAX_ENVELOPE)
+    if read_local(payload/ENVELOPE_NAME,MAX_ENVELOPE)!=baseline:fail("0508-original-envelope-conflict")
+    return validate0508_renewal_inputs(request_raw,read_local(payload/PACKAGE_NAME_050,MAX_FILE),
+        read_local(renewal/ENVELOPE_NAME,MAX_ENVELOPE),baseline,read_local(payload/INITIAL_NAME_050,MAX_FILE),
+        read_local(payload/local_names[README_NAME_050],MAX_ENVELOPE),read_local(renewal/RENEWAL0508_RECEIPT_NAME,4096),
+        read_local(renewal/RENEWAL0508_PEER_NAME,8192))
+
+def _publish0508_renewal(github,request,catalog,members,commit):
+    if type(commit) is not str or re.fullmatch("[0-9a-f]{40}",commit) is None:fail("commit-format")
+    exact(members,{PACKAGE_NAME_050,INITIAL_NAME_050,README_NAME_050,ENVELOPE_NAME,RENEWAL0508_BASELINE_NAME,RENEWAL0508_RECEIPT_NAME,RENEWAL0508_PEER_NAME})
+    request,actual,members=validate0508_renewal_inputs(canonical(request),members[PACKAGE_NAME_050],members[ENVELOPE_NAME],
+        members[RENEWAL0508_BASELINE_NAME],members[INITIAL_NAME_050],members[README_NAME_050],members[RENEWAL0508_RECEIPT_NAME],members[RENEWAL0508_PEER_NAME])
+    if actual!=catalog:fail("catalog-object-not-verified-bytes")
+    repo=github.api("/repos/"+REPOSITORY)
+    if (type(repo) is not dict or repo.get("full_name")!=REPOSITORY or repo.get("private") is not False or
+        repo.get("default_branch")!="main" or repo.get("archived") is not False):fail("fixed-public-repository-required")
+    releases=github.find_releases({VERSION_TAG_050,STABLE_TAG});version=releases.get(VERSION_TAG_050);stable=releases.get(STABLE_TAG)
+    if version is None or stable is None:fail("0508-existing-releases-required")
+    version=github.release(version["id"])
+    if version["tag_name"]!=VERSION_TAG_050 or version["draft"] or stable["draft"]:fail("0508-published-releases-required")
+    assets=github.assets(version)
+    if set(assets)!=set(PUBLIC050_PINS):fail("0508-version-asset-closure")
+    originals={PACKAGE_NAME_050:members[PACKAGE_NAME_050],INITIAL_NAME_050:members[INITIAL_NAME_050],
+        README_NAME_050:members[README_NAME_050],ENVELOPE_NAME:members[RENEWAL0508_BASELINE_NAME]}
+    for name in PUBLIC050_PINS:
+        github.asset_matches(assets[name],originals[name]);github.public_check(VERSION_TAG_050,name,originals[name])
+    envelope=members[ENVELOPE_NAME];verify_envelope(envelope)
+    old,already=stable_preflight(github,stable,request,catalog,envelope)
+    if already is not None:
+        github.public_check(STABLE_TAG,ENVELOPE_NAME,envelope);verify_envelope(envelope);return
+    candidate=pending_name(catalog,envelope)
+    pending=github.ensure_asset(stable,candidate,envelope,admission_envelope=envelope)
+    github.public_check(STABLE_TAG,candidate,envelope);verify_envelope(envelope)
+    old,already=stable_preflight(github,stable,request,catalog,envelope)
+    if already is not None:
+        github.public_check(STABLE_TAG,ENVELOPE_NAME,envelope);verify_envelope(envelope);return
+    try:
+        if old is not None and old[3]==ENVELOPE_NAME:
+            verify_envelope(envelope)
+            github.rename(stable,old[2],ENVELOPE_NAME,archived_name(old[0],old[1]),old[1],admission_envelope=envelope)
+        verify_envelope(envelope)
+        github.rename(stable,pending,candidate,ENVELOPE_NAME,envelope,admission_envelope=envelope)
+        github.public_check(STABLE_TAG,ENVELOPE_NAME,envelope);verify_envelope(envelope)
+        github.event("stable-feed-verified",sha256=sha(envelope),possibleTemporary404=True)
+    except PublishError:
+        restore_old_if_safe(github,stable,old);raise
 
 def main():
     receipt={"schema":1,"repository":REPOSITORY,"tags":[VERSION_TAG,STABLE_TAG],"status":"not-started","events":[],"productExecuted":False,"nativeReady":False,"remoteInputGranted":False}

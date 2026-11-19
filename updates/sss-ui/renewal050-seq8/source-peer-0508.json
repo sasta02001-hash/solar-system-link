@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "atUtc": "2026-11-19T06:15:54.221396+00:00",
+  "decision": "SEQ8_SAME_RUNTIME_METADATA_RENEWAL_SOURCE_AND_SERIALIZER_QUALIFIED_PENDING_FRESH_EXECUTION_AND_PUBLICATION_GUARDS",
+  "scope": "Independent root bounded public/source/package-only review; no private paths followed, keys/ledger/signature/publication/network/productionMain0",
+  "candidate": {
+    "path": "C:\\Users\\user\\Documents\\Codex\\2026-10-28\\new-chat-2\\sss-windows-catalog-renewal-candidate-20261119\\SOURCE-CANDIDATE.json",
+    "bytes": 3116,
+    "sha256": "036ea3144d146019268ac430e9247f792dd88db3ed11a98075f3bda77c70da78"
+  },
+  "sourceAndCompiledPinsAll5Match": [
+    {
+      "path": "C:\\Users\\user\\Documents\\Codex\\2026-10-28\\new-chat-2\\sss-windows-catalog-renewal-candidate-20261119\\SignReviewedUiRelease.exe",
+      "bytes": 33792,
+      "sha256": "a93360d34a127b4ad0ed44bfe8978cadff4dff67078ddbd596aac92d11a73f57"
+    },
+    {
+      "path": "C:\\Users\\user\\Documents\\Codex\\2026-10-28\\new-chat-2\\sss-windows-catalog-renewal-candidate-20261119\\signer-source\\AssemblyInfo.cs",
+      "bytes": 91,
+      "sha256": "e58644c1719701cc1f8f95352dedb12291ebb8d67e6a2bfe7c0fe7cd19b688c8"
+    },
+    {
+      "path": "C:\\Users\\user\\Documents\\Codex\\2026-10-28\\new-chat-2\\sss-windows-catalog-renewal-candidate-20261119\\signer-source\\ReviewedReleasePin.cs",
+      "bytes": 215,
+      "sha256": "62a14aea3a9f348b627e96a20b3b305be041a4c3f00f78b3c2c5713719cc201c"
+    },
+    {
+      "path": "C:\\Users\\user\\Documents\\Codex\\2026-10-28\\new-chat-2\\sss-windows-catalog-renewal-candidate-20261119\\signer-source\\SignReviewedUiRelease.cs",
+      "bytes": 11933,
+      "sha256": "98c71ff92f1e11971c81324cd0bcf493d23cd7e600475737698445c7d7eceeab"
+    },
+    {
+      "path": "C:\\Users\\user\\Documents\\Codex\\2026-10-28\\new-chat-2\\sss-windows-catalog-renewal-candidate-20261119\\signer-source\\UiPublicationLedger.cs",
+      "bytes": 5785,
+      "sha256": "7223baab7a22df9c4afdc998a6ff1d0bede313d5a2a1bbbc8de9d0c8db7001fc"
+    }
+  ],
+  "package": {
+    "path": "C:\\Users\\user\\Documents\\Codex\\2026-10-28\\new-chat-2\\local-install-evidence-20261102\\sss050-delivery-preflight-r1\\release-input\\SSS-0.5.0.0-UI-x64.zip",
+    "bytes": 774220,
+    "sha256": "78e647848abd5aadf31593e844c915ea8bcf41150a5c8dd8db9a4f652541de4f",
+    "actualAll11ZIPFilesMatchPriorSignedEnvelope": true
+  },
+  "priorExactPublicEnvelope": {
+    "bytes": 2921,
+    "sha256": "9b99ea951150efe8b36e02d46c9a2a7d46b4ae82955fd454586630140bed147a",
+    "version": "0.5.0.0",
+    "sequence": 7,
+    "expired": true,
+    "signatureReverifiedHere": false,
+    "basis": "exact bytes previously accepted independently and original sole owner actualcurrentGET on20261119"
+  },
+  "consumerSource": {
+    "path": "C:\\Users\\user\\Documents\\Codex\\2026-10-28\\new-chat-2\\local-install-evidence-20261103\\sss-single-exe-installer-r2\\source\\unchanged\\UiStateFormat.cs",
+    "bytes": 9282,
+    "sha256": "e9d25bf254fd260745cab5c7b7b47ce071f404415e4227fb204cd8996634e8da",
+    "lines": "44-50 and68-75",
+    "sameVersionRenewalRequiresSamePackageURLSizeHashAndExactFileVector": true,
+    "higherSequenceAllowed": true,
+    "ordinaryRuntimeAcceptanceNotClaimed": true
+  },
+  "producerReview": {
+    "newPurposeOrKey": false,
+    "onlyReleasePinSeq8Changed": true,
+    "sameVersion": "0.5.0.0",
+    "samePackageAndFixed11Names": true,
+    "BuildPayloadUsesActualUtcNowAndSevenDayValidity": true,
+    "originalPurposePrefixAndRSA2048SHA256RawSelfVerifyMaintained": true,
+    "sameUserProtectedStoragePrivateACLExactPublicIdentityAndArrayCleanupMaintained": true,
+    "newCreateNewPurposeReservationBeforeKeyAccess": true,
+    "boundedLedgerRejectsSequenceReuseRollbackSameVersionChangedPackage": true,
+    "actualSignerRunQualifiedByThisSourceReviewAlone": false
+  },
+  "freshExecutionFences": [
+    "Original sole signer recheck current actualbounded issuance highwater7/seq8absent and same-user custody under original singlewriter key window; no globalhistorysafe invention",
+    "New exact oneShot intent/source/executable+peer guard binds candidate seq8/package/source/currentpredecessor/time; never reuse0507/oldguard",
+    "Original publisher source must qualify precise new canonical pointer/predecessorCAS and preserve immutable previouslypublishedversionasset bytes; no unknown500replay",
+    "Capture actual fresh issued/expires, newrawenvelope size/SHA/signature/issuedreceipt and canonical logicalGET result, then supply newenvelopeSHA as MacpeerRevision",
+    "No ordinaryinstalled/nativepositive or firstframe claim from metadata-only publication"
+  ],
+  "next": "Original owner complete concrete fresh guard/publisher phase and normal authorized highersequence renewal, request only precise missingsourcepeer when actuallyneeded; no new generic humanapprovalboolean",
+  "globalHistory": "unknown",
+  "privateOperations": 0,
+  "actualSign": false,
+  "publication": false,
+  "providerOrPOSQueries": 0,
+  "newExternalFees": 0,
+  "taskTokens": null,
+  "modelCost": null,
+  "paidAttribution": null
+}

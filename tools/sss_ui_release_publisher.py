@@ -169,7 +169,9 @@ RELEASE_BODY_047 = ("SSS-UI-PUBLISHER-V1: signed current-user UI assets only.\n\
     "Windows7 POS、登入啟動、連線、鍵鼠與持續操作仍待實機驗收；不是NativeReady/C1或操作授權，也不宣稱100分。")
 
 def release_body(tag):
-    """New047 version copy only; stable retains exact historical ownership."""
+    """Version-specific release copy with stable's historical ownership."""
+    if tag == VERSION_TAG_051:
+        return RELEASE_BODY_051
     return RELEASE_BODY_050 if tag == VERSION_TAG_050 else RELEASE_BODY_049 if tag == VERSION_TAG_049 else (RELEASE_BODY_048 if tag == VERSION_TAG_048 else (RELEASE_BODY_047 if tag == VERSION_TAG else RELEASE_BODY))
 
 class PublishError(Exception):
@@ -503,10 +505,17 @@ class GitHub:
         if path != "/repos/" + REPOSITORY and not path.startswith("/repos/" + REPOSITORY + "/"):
             fail("api-repository")
         suffix = path[len("/repos/"+REPOSITORY):]
-        get_route = suffix == "" or suffix in ("/releases/tags/"+VERSION_TAG,"/releases/tags/"+VERSION_TAG_048,"/releases/tags/"+VERSION_TAG_049,"/releases/tags/"+VERSION_TAG_050,"/releases/tags/"+STABLE_TAG) or re.fullmatch(r"/releases/[1-9][0-9]*(/assets\?per_page=100&page=[1-9][0-9]*)?",suffix)
+        tags = (*version_tags(), STABLE_TAG)
+        get_route = (
+            suffix == "" or
+            suffix in {"/releases/tags/" + tag for tag in tags} or
+            suffix == "/git/ref/tags/" + VERSION_TAG_051 or
+            re.fullmatch(r"/releases\?per_page=100&page=[12]", suffix) or
+            re.fullmatch(r"/releases/[1-9][0-9]*(/assets\?per_page=100&page=[1-9][0-9]*)?", suffix)
+        )
         create = (method == "POST" and suffix == "/releases" and type(value) is dict and
                   set(value) == {"tag_name","target_commitish","name","body","draft","prerelease","make_latest"} and
-                  value["tag_name"] in (VERSION_TAG,VERSION_TAG_048,VERSION_TAG_049,VERSION_TAG_050,STABLE_TAG) and value["name"] == value["tag_name"] and
+                  value["tag_name"] in tags and value["name"] == value["tag_name"] and
                   re.fullmatch(r"[0-9a-f]{40}",value["target_commitish"]) and value["body"] == release_body(value["tag_name"]) and
                   value["draft"] is True and value["prerelease"] is False and value["make_latest"] == "false")
         publish = method == "PATCH" and re.fullmatch(r"/releases/[1-9][0-9]*",suffix) and value == {"draft":False,"make_latest":"false"}
@@ -525,7 +534,7 @@ class GitHub:
     def validate_release(self, value):
         if (not isinstance(value, dict) or type(value.get("id")) is not int or value["id"] < 1 or
                 type(value.get("draft")) is not bool or type(value.get("immutable")) is not bool or
-                value.get("prerelease") is not False or value.get("tag_name") not in (VERSION_TAG,VERSION_TAG_048,VERSION_TAG_049,VERSION_TAG_050,STABLE_TAG) or
+                value.get("prerelease") is not False or value.get("tag_name") not in (*version_tags(), STABLE_TAG) or
                 value.get("name") != value["tag_name"] or value.get("body") != release_body(value["tag_name"])):
             fail("release-metadata-unknown")
         if value["immutable"] and value["tag_name"] == STABLE_TAG:
@@ -534,9 +543,10 @@ class GitHub:
 
     def find_releases(self, tags):
         found = {}
-        if set(tags) not in ({VERSION_TAG,STABLE_TAG},{VERSION_TAG_048,STABLE_TAG},{VERSION_TAG_049,STABLE_TAG},{VERSION_TAG_050,STABLE_TAG}):
+        versions = set(tags) - {STABLE_TAG}
+        if STABLE_TAG not in tags or len(versions) != 1 or not versions.issubset(version_tags()):
             fail("fixed-tags-required")
-        for tag in (VERSION_TAG_050 if VERSION_TAG_050 in tags else (VERSION_TAG_049 if VERSION_TAG_049 in tags else (VERSION_TAG_048 if VERSION_TAG_048 in tags else VERSION_TAG)),STABLE_TAG):
+        for tag in (next(iter(versions)), STABLE_TAG):
             try:
                 value=self.validate_release(self.api("/repos/"+REPOSITORY+"/releases/tags/"+tag))
                 if value["tag_name"] != tag:
@@ -546,6 +556,36 @@ class GitHub:
                 if str(error) != "github-http-404":
                     raise
         return found
+
+    def find051_version(self):
+        # Authenticated release listings expose drafts before their Git tag exists.
+        matches = []
+        for page in (1, 2):
+            items = self.api("/repos/" + REPOSITORY + "/releases?per_page=100&page=" + str(page))
+            if type(items) is not list or len(items) > 100 or any(type(item) is not dict for item in items):
+                fail("0510-release-list-format")
+            matches.extend(item for item in items if item.get("tag_name") == VERSION_TAG_051)
+            if len(items) < 100:
+                break
+        else:
+            fail("0510-release-list-limit")
+        if len(matches) > 1:
+            fail("0510-release-tag-conflict")
+        return self.validate_release(matches[0]) if matches else None
+
+    def version051_tag_target(self):
+        try:
+            value = self.api("/repos/" + REPOSITORY + "/git/ref/tags/" + VERSION_TAG_051)
+        except PublishError as error:
+            if str(error) == "github-http-404":
+                return None
+            raise
+        target = value.get("object") if type(value) is dict else None
+        if (type(target) is not dict or value.get("ref") != "refs/tags/" + VERSION_TAG_051 or
+                target.get("type") != "commit" or type(target.get("sha")) is not str or
+                re.fullmatch(r"[0-9a-f]{40}", target["sha"]) is None):
+            fail("0510-version-ref-format")
+        return target["sha"]
 
     def assets(self, release):
         result = {}
@@ -618,9 +658,12 @@ class GitHub:
         current = self.release(release["id"])
         if current.get("tag_name") != release["tag_name"]:
             fail("release-tag-changed")
-        if ((current["tag_name"] in (VERSION_TAG,VERSION_TAG_048,VERSION_TAG_049,VERSION_TAG_050) and name not in version_release_asset_names(current["tag_name"])) or
+        is_version = current["tag_name"] in version_tags()
+        file_names = (PACKAGE_NAME, INITIAL_NAME, REPAIR_NAME, PACKAGE_NAME_048, INITIAL_NAME_048,
+                      PACKAGE_NAME_049, INITIAL_NAME_049, PACKAGE_NAME_050, INITIAL_NAME_050, PACKAGE_NAME_051)
+        if ((is_version and name not in version_release_asset_names(current["tag_name"])) or
                 (current["tag_name"] == STABLE_TAG and not allowed_feed_name(name)) or
-                type(data) is not bytes or not 1 <= len(data) <= (MAX_FILE if name in (PACKAGE_NAME,INITIAL_NAME,REPAIR_NAME,PACKAGE_NAME_048,INITIAL_NAME_048,PACKAGE_NAME_049,INITIAL_NAME_049,PACKAGE_NAME_050,INITIAL_NAME_050) else MAX_ENVELOPE)):
+                type(data) is not bytes or not 1 <= len(data) <= (MAX_FILE if name in file_names else MAX_ENVELOPE)):
             fail("upload-name-or-size")
         assets = self.assets(current)
         if name in assets:
@@ -629,7 +672,7 @@ class GitHub:
             return assets[name]
         if current.get("body") != release_body(current["tag_name"]):
             fail("draft-not-owned-by-publisher")
-        if current["immutable"] or current["tag_name"] in (VERSION_TAG,VERSION_TAG_048,VERSION_TAG_049,VERSION_TAG_050) and not current["draft"]:
+        if current["immutable"] or is_version and not current["draft"]:
             fail("immutable-version-or-published-missing-asset")
         url = UPLOADS + "/repos/" + REPOSITORY + "/releases/" + str(current["id"]) + "/assets?name=" + urllib.parse.quote(name, safe="")
         # Release and asset identity reads can outlive the prior catalog check.
@@ -814,7 +857,13 @@ def version_delivery_zip_names(version):
         return (PACKAGE_NAME_050, INITIAL_NAME_050)
     fail("fixed-version-required")
 
+def version_tags():
+    return VERSION_TAG, VERSION_TAG_048, VERSION_TAG_049, VERSION_TAG_050, VERSION_TAG_051
+
+
 def version_release_asset_names(tag):
+    if tag == VERSION_TAG_051:
+        return PACKAGE_NAME_051, ENVELOPE_NAME
     if tag == VERSION_TAG:
         return VERSION_ASSET_NAMES
     if tag == VERSION_TAG_048:
@@ -914,6 +963,8 @@ def load_bundle(root, *, validation_only=False):
     folder=root/"updates"/"sss-ui"
     request_raw=read_local(folder/"publish-request.json",4096)
     request=parse_json(request_raw,4096)
+    if request.get("purpose") == RELEASE0510_PURPOSE:
+        return _load0510_bundle(root, request_raw)
     if request.get("purpose") == RENEWAL0509_PURPOSE:
         return _load0509_bundle(root, request_raw)
     if request.get("purpose")==RENEWAL0508_PURPOSE:
@@ -995,6 +1046,8 @@ def _publish048(github,request,catalog,members,commit):
         restore_old_if_safe(github,stable,old);raise
 
 def publish(github,request,catalog,members,commit):
+    if request.get("purpose") == RELEASE0510_PURPOSE:
+        return _publish0510(github, request, catalog, members, commit)
     if request.get("purpose") == RENEWAL0509_PURPOSE:
         return _publish0509_renewal(github, request, catalog, members, commit)
     if request.get("purpose")==RENEWAL0508_PURPOSE:
@@ -1366,12 +1419,16 @@ def _publish049_renewal(github,request,catalog,members,commit):
         restore_old_if_safe(github,stable,old);raise
 
 def publication_version_tag(version):
+    if version == VERSION_051:
+        return VERSION_TAG_051
     if version==VERSION_050:return VERSION_TAG_050
     if version==VERSION_049:return VERSION_TAG_049
     if version==VERSION:return VERSION_TAG
     fail("publication-version-not-current-or-historical047")
 
 def publication_package_name(version):
+    if version == VERSION_051:
+        return PACKAGE_NAME_051
     if version==VERSION_050:return PACKAGE_NAME_050
     if version==VERSION_049:return PACKAGE_NAME_049
     if version==VERSION:return PACKAGE_NAME
@@ -1613,7 +1670,11 @@ def _rotate050_stable(github, request, catalog, members, audit_label):
         README_NAME_050:members[README_NAME_050],ENVELOPE_NAME:members[RENEWAL0508_BASELINE_NAME]}
     for name in PUBLIC050_PINS:
         github.asset_matches(assets[name],originals[name]);github.public_check(VERSION_TAG_050,name,originals[name])
-    envelope=members[ENVELOPE_NAME];verify_envelope(envelope)
+    _rotate_verified_stable(github, stable, request, catalog, members[ENVELOPE_NAME])
+
+
+def _rotate_verified_stable(github, stable, request, catalog, envelope):
+    verify_envelope(envelope)
     old,already=stable_preflight(github,stable,request,catalog,envelope)
     if already is not None:
         github.public_check(STABLE_TAG,ENVELOPE_NAME,envelope);verify_envelope(envelope);return
@@ -1741,6 +1802,144 @@ def _publish0509_renewal(github, request, catalog, members, commit):
     if actual != catalog:
         fail("catalog-object-not-verified-bytes")
     _rotate050_stable(github, request, catalog, members, "0509")
+
+
+VERSION_051 = "0.5.1.0"
+VERSION_TAG_051 = "sss-ui-v" + VERSION_051
+PACKAGE_NAME_051 = "SSS-" + VERSION_051 + "-UI-x64.zip"
+RELEASE0510_PURPOSE = "SSS051.ProductRelease10.PublicationRequest.v1"
+RELEASE0510_GUARD = "SSS051_SEQUENCE10_ORIGINAL_AUTHORITY"
+RELEASE0510_RECEIPT_NAME = "issued-0510.json"
+RELEASE0510_BASELINE_NAME = "baseline-0509.json"
+RELEASE0510_BASELINE_SHA256 = "bcedede550391b28773f4aab79604fcbfe6060c51e4b9ab710484c4de93c3aa4"
+RELEASE0510_PACKAGE_PIN = (784647, "c4bf4fedcb61265ee74d1a89077edc915a493a2812fefbdc9e7cd6d866e5bde9")
+RELEASE_BODY_051 = (
+    "SSS-UI-PUBLISHER-V1: signed current-user UI assets only.\n\n"
+    "SSS 0.5.1.0 修正 Windows 防火牆設定檔狀態讀取。既有安裝可透過 SSS 更新。"
+    "此版本資產包含 UI 更新套件與簽署的更新清單。"
+)
+RELEASE0510_FILE_LIMITS = {
+    PACKAGE_NAME_051: MAX_FILE, ENVELOPE_NAME: MAX_ENVELOPE, RELEASE0510_RECEIPT_NAME: 4096,
+}
+
+
+def validate0510_inputs(request_raw, members):
+    request = parse_json(request_raw, 4096)
+    exact(request, RENEWAL0509_REQUEST_FIELDS)
+    exact(members, {*RELEASE0510_FILE_LIMITS, RELEASE0510_BASELINE_NAME})
+    if any(type(data) is not bytes for data in members.values()):
+        fail("0510-member-type")
+    envelope = members[ENVELOPE_NAME]
+    issued = members[RELEASE0510_RECEIPT_NAME]
+    baseline = members[RELEASE0510_BASELINE_NAME]
+    package = members[PACKAGE_NAME_051]
+    package_bytes, package_hash = RELEASE0510_PACKAGE_PIN
+    expected = {
+        "schema": 1, "product": "SolarSystemShield", "purpose": RELEASE0510_PURPOSE,
+        "publicationGuard": RELEASE0510_GUARD, "version": VERSION_051, "sequence": 10,
+        "packageBytes": package_bytes, "packageSha256": package_hash,
+        "envelopeSha256": sha(envelope), "issuedReceiptSha256": sha(issued),
+        "expectedStableEnvelopeSha256": RELEASE0510_BASELINE_SHA256,
+    }
+    if any(type(request[name]) is not type(value) or request[name] != value
+           for name, value in expected.items()):
+        fail("0510-request-domain")
+    if sha(baseline) != RELEASE0510_BASELINE_SHA256:
+        fail("0510-baseline-pin")
+    if (len(package), sha(package)) != RELEASE0510_PACKAGE_PIN:
+        fail("0510-package-pin")
+
+    old = verify_envelope(baseline, current=False)
+    new = verify_envelope(envelope)
+    if ((old["version"], old["sequence"]) != (VERSION_050, 9) or
+            (new["version"], new["sequence"]) != (VERSION_051, 10) or
+            new["packageUrl"] != PUBLIC + VERSION_TAG_051 + "/" + PACKAGE_NAME_051):
+        fail("0510-catalog-tuple")
+    require_advance(new, old)
+    if new["publishedUtcTicks"] <= old["publishedUtcTicks"] or new["expiresUtcTicks"] <= old["expiresUtcTicks"]:
+        fail("0510-validity-must-advance")
+    verify_zip(package, new)
+
+    wrapper = parse_json(envelope, MAX_ENVELOPE)
+    payload = base64.b64decode(wrapper["payloadBase64"], validate=True)
+    receipt = parse_json(issued, 4096)
+    expected_receipt = {
+        "schema": 1, "product": new["product"], "purpose": new["purpose"], "keyId": new["keyId"],
+        "version": new["version"], "sequence": new["sequence"], "packageSha256": new["packageSha256"],
+        "payloadSha256": sha(payload), "envelopeSha256": sha(envelope),
+        "nativeMaintenanceAuthorityEnrolled": False,
+    }
+    if type(receipt) is not dict or any(
+        type(receipt.get(name)) is not type(value) or receipt[name] != value
+        for name, value in expected_receipt.items()
+    ):
+        fail("0510-issued-receipt-binding")
+    return request, new, members
+
+
+def _load0510_bundle(root, request_raw):
+    folder = root / "updates" / "sss-ui"
+    payload = folder / "payload051"
+    baseline = folder / "renewal050-seq9"
+    for directory in (root, root / "updates", folder, payload, baseline):
+        if directory.is_symlink() or not directory.is_dir():
+            fail("0510-checkout-directory-type")
+    if {path.name for path in payload.iterdir()} != set(RELEASE0510_FILE_LIMITS):
+        fail("0510-payload-closure")
+    members = {name: read_local(payload / name, limit) for name, limit in RELEASE0510_FILE_LIMITS.items()}
+    members[RELEASE0510_BASELINE_NAME] = read_local(baseline / ENVELOPE_NAME, MAX_ENVELOPE)
+    return validate0510_inputs(request_raw, members)
+
+
+def _publish0510(github, request, catalog, members, commit):
+    if type(commit) is not str or re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        fail("commit-format")
+    request, actual, members = validate0510_inputs(canonical(request), members)
+    if actual != catalog:
+        fail("catalog-object-not-verified-bytes")
+
+    repo = github.api("/repos/" + REPOSITORY)
+    if (type(repo) is not dict or repo.get("full_name") != REPOSITORY or repo.get("private") is not False or
+            repo.get("default_branch") != "main" or repo.get("archived") is not False):
+        fail("fixed-public-repository-required")
+    releases = github.find_releases({VERSION_TAG_051, STABLE_TAG})
+    stable = releases.get(STABLE_TAG)
+    if stable is None or stable["draft"]:
+        fail("0510-existing-published-stable-required")
+    envelope = members[ENVELOPE_NAME]
+    _, promoted = stable_preflight(github, stable, request, catalog, envelope)
+
+    version = releases.get(VERSION_TAG_051) or github.find051_version()
+    tag_target = github.version051_tag_target()
+    if tag_target is not None and tag_target != commit:
+        fail("0510-version-ref-conflict")
+    if promoted is not None and (version is None or version["draft"]):
+        fail("0510-promoted-without-version-release")
+    if version is None:
+        verify_envelope(envelope)
+        version = github.create_draft(VERSION_TAG_051, commit)
+    version = github.release(version["id"])
+    if version["tag_name"] != VERSION_TAG_051 or version.get("target_commitish") != commit:
+        fail("0510-version-release-target-conflict")
+    names = version_release_asset_names(VERSION_TAG_051)
+    assets = github.assets(version)
+    if set(assets) - set(names):
+        fail("0510-version-asset-closure")
+    for name, asset in assets.items():
+        github.asset_matches(asset, members[name])
+
+    if version["draft"]:
+        for name in names:
+            github.ensure_asset(version, name, members[name], admission_envelope=envelope)
+        require_version_inventory(VERSION_TAG_051, github.assets(version))
+        verify_envelope(envelope)
+        version = github.publish_draft(version)
+    if version["draft"] or github.version051_tag_target() != commit:
+        fail("0510-version-publication-target-unknown")
+    require_version_inventory(VERSION_TAG_051, github.assets(version))
+    for name in names:
+        github.public_check(VERSION_TAG_051, name, members[name])
+    _rotate_verified_stable(github, stable, request, catalog, envelope)
 
 
 def main():

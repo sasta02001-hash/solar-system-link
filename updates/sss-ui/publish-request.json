@@ -1,13 +1,13 @@
 {
   "schema": 1,
   "product": "SolarSystemShield",
-  "purpose": "SSS050.MetadataRenewal9.PublicationRequest.v1",
-  "publicationGuard": "SSS0509_ORIGINAL_AUTHORITY_METADATA_ONLY",
-  "version": "0.5.0.0",
-  "sequence": 9,
-  "packageBytes": 774220,
-  "packageSha256": "78e647848abd5aadf31593e844c915ea8bcf41150a5c8dd8db9a4f652541de4f",
-  "envelopeSha256": "bcedede550391b28773f4aab79604fcbfe6060c51e4b9ab710484c4de93c3aa4",
-  "issuedReceiptSha256": "e8edad6228093428f6a48bd2c33e66deadcad1c3b3387cbb44c832bce8dd582a",
-  "expectedStableEnvelopeSha256": "dd54df414e499249ad489ff4c159b10ad9fffd867a51cfd9eb1821a3d25d347a"
+  "purpose": "SSS051.ProductRelease10.PublicationRequest.v1",
+  "publicationGuard": "SSS051_SEQUENCE10_ORIGINAL_AUTHORITY",
+  "version": "0.5.1.0",
+  "sequence": 10,
+  "packageBytes": 784647,
+  "packageSha256": "c4bf4fedcb61265ee74d1a89077edc915a493a2812fefbdc9e7cd6d866e5bde9",
+  "envelopeSha256": "66dfa85c09a115c968940ebc0af99fd7cbc908305a13dc289c57cc0a5d4cc69f",
+  "issuedReceiptSha256": "acbc6c7f6c590960039176b3cdaff8462bef657653fe2b9afbc1d56284db27cb",
+  "expectedStableEnvelopeSha256": "bcedede550391b28773f4aab79604fcbfe6060c51e4b9ab710484c4de93c3aa4"
 }

@@ -2,6 +2,7 @@
 """Fixed signed SSS UI assets only; no install, signing, execution or grant.
 Stable rotation retains pinned pending/archive bytes, with a possible short404.
 """
+import base64
 import hashlib
 import io
 import json
@@ -913,6 +914,8 @@ def load_bundle(root, *, validation_only=False):
     folder=root/"updates"/"sss-ui"
     request_raw=read_local(folder/"publish-request.json",4096)
     request=parse_json(request_raw,4096)
+    if request.get("purpose") == RENEWAL0509_PURPOSE:
+        return _load0509_bundle(root, request_raw)
     if request.get("purpose")==RENEWAL0508_PURPOSE:
         return _load0508_bundle(root,request_raw)
     if request.get("purpose")==PURPOSE_050:
@@ -992,6 +995,8 @@ def _publish048(github,request,catalog,members,commit):
         restore_old_if_safe(github,stable,old);raise
 
 def publish(github,request,catalog,members,commit):
+    if request.get("purpose") == RENEWAL0509_PURPOSE:
+        return _publish0509_renewal(github, request, catalog, members, commit)
     if request.get("purpose")==RENEWAL0508_PURPOSE:
         return _publish0508_renewal(github,request,catalog,members,commit)
     if request.get("purpose")==PURPOSE_050:
@@ -1589,15 +1594,21 @@ def _publish0508_renewal(github,request,catalog,members,commit):
     request,actual,members=validate0508_renewal_inputs(canonical(request),members[PACKAGE_NAME_050],members[ENVELOPE_NAME],
         members[RENEWAL0508_BASELINE_NAME],members[INITIAL_NAME_050],members[README_NAME_050],members[RENEWAL0508_RECEIPT_NAME],members[RENEWAL0508_PEER_NAME])
     if actual!=catalog:fail("catalog-object-not-verified-bytes")
+    _rotate050_stable(github, request, catalog, members, "0508")
+
+
+def _rotate050_stable(github, request, catalog, members, audit_label):
+    # Read the immutable version assets as originally published at sequence 7.
+    # Only the stable catalog is eligible for writes in these renewals.
     repo=github.api("/repos/"+REPOSITORY)
     if (type(repo) is not dict or repo.get("full_name")!=REPOSITORY or repo.get("private") is not False or
         repo.get("default_branch")!="main" or repo.get("archived") is not False):fail("fixed-public-repository-required")
     releases=github.find_releases({VERSION_TAG_050,STABLE_TAG});version=releases.get(VERSION_TAG_050);stable=releases.get(STABLE_TAG)
-    if version is None or stable is None:fail("0508-existing-releases-required")
+    if version is None or stable is None:fail(audit_label+"-existing-releases-required")
     version=github.release(version["id"])
-    if version["tag_name"]!=VERSION_TAG_050 or version["draft"] or stable["draft"]:fail("0508-published-releases-required")
+    if version["tag_name"]!=VERSION_TAG_050 or version["draft"] or stable["draft"]:fail(audit_label+"-published-releases-required")
     assets=github.assets(version)
-    if set(assets)!=set(PUBLIC050_PINS):fail("0508-version-asset-closure")
+    if set(assets)!=set(PUBLIC050_PINS):fail(audit_label+"-version-asset-closure")
     originals={PACKAGE_NAME_050:members[PACKAGE_NAME_050],INITIAL_NAME_050:members[INITIAL_NAME_050],
         README_NAME_050:members[README_NAME_050],ENVELOPE_NAME:members[RENEWAL0508_BASELINE_NAME]}
     for name in PUBLIC050_PINS:
@@ -1622,6 +1633,115 @@ def _publish0508_renewal(github,request,catalog,members,commit):
         github.event("stable-feed-verified",sha256=sha(envelope),possibleTemporary404=True)
     except PublishError:
         restore_old_if_safe(github,stable,old);raise
+
+
+RENEWAL0509_PURPOSE = "SSS050.MetadataRenewal9.PublicationRequest.v1"
+RENEWAL0509_GUARD = "SSS0509_ORIGINAL_AUTHORITY_METADATA_ONLY"
+RENEWAL0509_BASELINE_NAME = "baseline-0508.json"
+RENEWAL0509_RECEIPT_NAME = "issued-0509.json"
+RENEWAL0509_BASELINE_PIN = (2921, "dd54df414e499249ad489ff4c159b10ad9fffd867a51cfd9eb1821a3d25d347a")
+RENEWAL0509_REQUEST_FIELDS = RENEWAL0508_FIELDS - {"sourcePeerSha256"}
+RENEWAL0509_MEMBER_NAMES = {
+    PACKAGE_NAME_050, INITIAL_NAME_050, README_NAME_050, ENVELOPE_NAME,
+    RENEWAL0508_BASELINE_NAME, RENEWAL0509_BASELINE_NAME, RENEWAL0509_RECEIPT_NAME,
+}
+
+
+def validate0509_renewal_inputs(request_raw, members):
+    request = parse_json(request_raw, 4096)
+    exact(request, RENEWAL0509_REQUEST_FIELDS)
+    exact(members, RENEWAL0509_MEMBER_NAMES)
+    envelope = members[ENVELOPE_NAME]
+    issued = members[RENEWAL0509_RECEIPT_NAME]
+    baseline = members[RENEWAL0509_BASELINE_NAME]
+    historical = members[RENEWAL0508_BASELINE_NAME]
+    package = members[PACKAGE_NAME_050]
+    initial = members[INITIAL_NAME_050]
+    if any(type(data) is not bytes for data in members.values()):
+        fail("0509-member-type")
+    package_bytes, package_hash = PUBLIC050_PINS[PACKAGE_NAME_050]
+    expected_request = {
+        "schema": 1, "product": "SolarSystemShield", "purpose": RENEWAL0509_PURPOSE,
+        "publicationGuard": RENEWAL0509_GUARD, "version": VERSION_050, "sequence": 9,
+        "packageBytes": package_bytes, "packageSha256": package_hash,
+        "envelopeSha256": sha(envelope), "issuedReceiptSha256": sha(issued),
+        "expectedStableEnvelopeSha256": RENEWAL0509_BASELINE_PIN[1],
+    }
+    if any(type(request[name]) is not type(value) or request[name] != value
+           for name, value in expected_request.items()):
+        fail("0509-request-domain")
+    if (len(baseline), sha(baseline)) != RENEWAL0509_BASELINE_PIN:
+        fail("0509-baseline-pin")
+    originals = {name: members[name] for name in PUBLIC050_PINS if name != ENVELOPE_NAME}
+    originals[ENVELOPE_NAME] = historical
+    for name, data in originals.items():
+        if (len(data), sha(data)) != PUBLIC050_PINS[name]:
+            fail("0509-original-asset-pin")
+
+    old = verify_envelope(baseline, current=False)
+    new = verify_envelope(envelope)
+    if old["version"] != VERSION_050 or old["sequence"] != 8 or new["version"] != VERSION_050 or new["sequence"] != 9:
+        fail("0509-catalog-tuple")
+    if any(new[name] != old[name] for name in codec.FIELDS - {"sequence", "publishedUtcTicks", "expiresUtcTicks"}):
+        fail("0509-nonmetadata-change")
+    if new["publishedUtcTicks"] <= old["publishedUtcTicks"] or new["expiresUtcTicks"] <= old["expiresUtcTicks"]:
+        fail("0509-validity-must-advance")
+    require_advance(new, old)
+    verify_zip(package, new)
+    verify_exact_delivery_zip(initial, *PUBLIC050_PINS[INITIAL_NAME_050], INITIAL050_FILES, "0509-initial-historical")
+    with zipfile.ZipFile(io.BytesIO(initial)) as archive:
+        with archive.open("initial-input/" + ENVELOPE_NAME) as stream:
+            if stream.read(MAX_ENVELOPE + 1) != historical:
+                fail("0509-historical-initial-binding")
+
+    wrapper = parse_json(envelope, MAX_ENVELOPE)
+    payload = base64.b64decode(wrapper["payloadBase64"], validate=True)
+    receipt = parse_json(issued, 4096)
+    expected_receipt = {
+        "schema": 1, "product": new["product"], "purpose": new["purpose"], "keyId": new["keyId"],
+        "version": new["version"], "sequence": new["sequence"], "packageSha256": new["packageSha256"],
+        "payloadSha256": sha(payload), "envelopeSha256": sha(envelope),
+        "nativeMaintenanceAuthorityEnrolled": False,
+    }
+    if type(receipt) is not dict or any(
+        type(receipt.get(name)) is not type(value) or receipt[name] != value
+        for name, value in expected_receipt.items()
+    ):
+        fail("0509-issued-receipt-binding")
+    verify_envelope(envelope)
+    return request, new, members
+
+
+def _load0509_bundle(root, request_raw):
+    folder = root / "updates" / "sss-ui"
+    payload = folder / "payload050"
+    baseline = folder / "renewal050-seq8"
+    renewal = folder / "renewal050-seq9"
+    for directory in (root, root / "updates", folder, payload, baseline, renewal):
+        if directory.is_symlink() or not directory.is_dir():
+            fail("0509-checkout-directory-type")
+    if {p.name for p in renewal.iterdir()} != {ENVELOPE_NAME, RENEWAL0509_RECEIPT_NAME}:
+        fail("0509-renewal-closure")
+    members = {
+        PACKAGE_NAME_050: read_local(payload / PACKAGE_NAME_050, MAX_FILE),
+        INITIAL_NAME_050: read_local(payload / INITIAL_NAME_050, MAX_FILE),
+        README_NAME_050: read_local(payload / PAYLOAD_README_NAME_050, MAX_ENVELOPE),
+        RENEWAL0508_BASELINE_NAME: read_local(payload / ENVELOPE_NAME, MAX_ENVELOPE),
+        RENEWAL0509_BASELINE_NAME: read_local(baseline / ENVELOPE_NAME, MAX_ENVELOPE),
+        ENVELOPE_NAME: read_local(renewal / ENVELOPE_NAME, MAX_ENVELOPE),
+        RENEWAL0509_RECEIPT_NAME: read_local(renewal / RENEWAL0509_RECEIPT_NAME, 4096),
+    }
+    return validate0509_renewal_inputs(request_raw, members)
+
+
+def _publish0509_renewal(github, request, catalog, members, commit):
+    if type(commit) is not str or re.fullmatch("[0-9a-f]{40}", commit) is None:
+        fail("commit-format")
+    request, actual, members = validate0509_renewal_inputs(canonical(request), members)
+    if actual != catalog:
+        fail("catalog-object-not-verified-bytes")
+    _rotate050_stable(github, request, catalog, members, "0509")
+
 
 def main():
     receipt={"schema":1,"repository":REPOSITORY,"tags":[VERSION_TAG,STABLE_TAG],"status":"not-started","events":[],"productExecuted":False,"nativeReady":False,"remoteInputGranted":False}
